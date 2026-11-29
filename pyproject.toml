@@ -12,6 +12,7 @@ dependencies = [
     "asyncpg>=0.29",
     "alembic>=1.13",
     "tusumba-common @ git+https://github.com/tusumba/tusumba-common.git@v0.3.0",
+    "firebase-admin>=7.1,<8",
 ]
 
 [dependency-groups]
@@ -53,3 +54,7 @@ plugins = ["pydantic.mypy"]
 [[tool.mypy.overrides]]
 module = ["tusumba_common", "tusumba_common.*"]
 follow_untyped_imports = true
+
+[[tool.mypy.overrides]]
+module = ["firebase_admin", "firebase_admin.*"]
+ignore_missing_imports = true
