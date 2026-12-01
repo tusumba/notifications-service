@@ -19,6 +19,7 @@ def create_engine(settings: Settings) -> AsyncEngine:
         pool_size=settings.database_pool_size,
         pool_pre_ping=True,
         echo=settings.database_echo,
+        hide_parameters=True,
         connect_args={"server_settings": {"search_path": f"{SCHEMA}, public"}},
     )
 
