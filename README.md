@@ -30,6 +30,39 @@ Python 3.12, FastAPI, SQLAlchemy 2 (async), Alembic, PostgreSQL 16, RabbitMQ (Fa
 
 Описание появится после готовности шаблона сервиса (#18887) и стенда (#18905). Окружение целиком поднимается из репозитория `deploy`.
 
+### SMTP и тестовые письма
+
+Задайте переменные окружения или добавьте их в локальный `.env`:
+
+| Переменная | Назначение |
+| --- | --- |
+| `SMTP_HOST` | Сервер SMTP |
+| `SMTP_FROM_ADDRESS` | Адрес отправителя |
+| `SMTP_SECURITY` | `starttls` по умолчанию, `tls` для TLS с начала соединения, `plain` для тестового приёмника без аутентификации |
+| `SMTP_PORT` | Порт сервера. По умолчанию 587, 465 и 25 соответственно |
+| `SMTP_USERNAME`, `SMTP_PASSWORD` | Пара учётных данных. Храните пароль в `.env` окружения |
+| `SMTP_TIMEOUT` | Таймаут операций в секундах, по умолчанию 10 |
+
+Подставьте адрес тестового получателя. В Compose ту же команду можно выполнить
+через `docker compose exec notifications python -m app.send_test_email`:
+
+```sh
+uv run --locked python -m app.send_test_email user@example.test invitation \
+  00000000-0000-4000-8000-000000000001 --event-title 'Турнир' --role editor
+uv run --locked python -m app.send_test_email user@example.test decision \
+  00000000-0000-4000-8000-000000000002 --application-type club_page \
+  --decision rejected --moderator-comment 'Уточните расписание секции'
+```
+
+Для приглашения доступен `--invitation-url`, для решения — `--application-title`.
+Причина отказа обязательна. Команда возвращает код 1 при ошибке конфигурации или SMTP.
+Журнал содержит тип ошибки без ответа провайдера, адреса получателя и содержимого письма.
+
+Для вызова из обработчика события используйте `team_invitation` или
+`application_decision` из `app.email_templates` и передайте получателя и результат
+шаблона в `app.smtp.send_email`. Обработчик определяет адрес получателя и применяет
+его настройки уведомлений.
+
 ### Тестовый push на Android
 
 Используйте `DATABASE_URL` базы Notifications и учётные данные сервиса для Firebase
