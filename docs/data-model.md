@@ -31,11 +31,11 @@
 
 | Поле | Тип | Ключ |
 |---|---|---|
-| id | uuid | PK |
-| user_id | uuid | |
-| type | text | |
-| payload | jsonb | |
-| status | enum (queued, sent, failed) | |
+| id | uuid | PK, идентификатор сообщения из обёртки брокера |
+| user_id | uuid | `NULL` для приглашения по email |
+| type | text | Тип события |
+| payload | jsonb | Содержимое уведомления и адрес для приглашения по email |
+| status | queued, sent, failed, skipped | `skipped` для отключённого push или отсутствия действующих устройств |
 | created_at | timestamptz | |
 
 ## Внешние связи
