@@ -15,8 +15,10 @@ logger = logging.getLogger(__name__)
 
 
 async def deliver_next(
-    sessions: async_sessionmaker[AsyncSession], firebase_app: App, smtp: SmtpSettings | None
+    sessions: async_sessionmaker[AsyncSession], firebase_app: App | None, smtp: SmtpSettings | None
 ) -> bool:
+    if firebase_app is None and smtp is None:
+        return False
     query = (
         select(Notification)
         .where(Notification.status == "queued")
@@ -26,6 +28,8 @@ async def deliver_next(
     )
     if smtp is None:
         query = query.where(Notification.user_id.is_not(None))
+    if firebase_app is None:
+        query = query.where(Notification.user_id.is_(None))
 
     async with sessions.begin() as session:
         notification = await session.scalar(query)
@@ -33,7 +37,7 @@ async def deliver_next(
             return False
 
         payload = notification.payload
-        if notification.user_id is not None:
+        if notification.user_id is not None and firebase_app is not None:
             result = await send_push(
                 sessions,
                 firebase_app,
@@ -62,7 +66,7 @@ async def deliver_next(
 
 async def deliver_notifications(
     sessions: async_sessionmaker[AsyncSession],
-    firebase_app: App,
+    firebase_app: App | None,
     smtp: SmtpSettings | None,
     stopped: asyncio.Event,
 ) -> None:

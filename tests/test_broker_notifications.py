@@ -6,6 +6,9 @@ from uuid import uuid4
 import pytest
 from faststream.rabbit import RabbitBroker
 from firebase_admin import messaging
+from google import auth
+from google.auth.credentials import AnonymousCredentials
+from google.auth.exceptions import DefaultCredentialsError
 from sqlalchemy import select
 from testcontainers.community.rabbitmq import RabbitMqContainer
 from tusumba_contracts import ApplicationApproved, ApplicationRejected, TeamInvitationSent
@@ -26,6 +29,14 @@ def rabbitmq_url() -> Iterator[str]:
     with RabbitMqContainer("rabbitmq:3.13-alpine") as rabbit:
         connection = rabbit.get_connection_params()
         yield f"amqp://guest:guest@{connection.host}:{connection.port}/"
+
+
+def missing_adc(*args: object, **kwargs: object) -> tuple[AnonymousCredentials, str]:
+    raise DefaultCredentialsError("No ADC in test")  # type: ignore[no-untyped-call]
+
+
+def available_adc(*args: object, **kwargs: object) -> tuple[AnonymousCredentials, str]:
+    return AnonymousCredentials(), "notifications-test"  # type: ignore[no-untyped-call]
 
 
 @pytest.mark.filterwarnings("ignore:^Message.token is deprecated:DeprecationWarning:app.push")
@@ -84,6 +95,7 @@ async def test_events_are_delivered_once_and_respect_push_settings(
 
     monkeypatch.setattr(delivery, "send_email", email)
     monkeypatch.setattr(messaging, "send", push)
+    monkeypatch.setattr(auth, "default", missing_adc)
     engine = create_engine(settings)
     sessions = create_sessionmaker(engine)
     app = create_app(settings)
@@ -99,10 +111,10 @@ async def test_events_are_delivered_once_and_respect_push_settings(
                     ),
                 ]
             )
+        envelopes = [
+            event.envelope() for event in (invitation, rejection, approval, disabled_invitation)
+        ]
         async with app.router.lifespan_context(app), RabbitBroker(rabbitmq_url) as broker:
-            envelopes = [
-                event.envelope() for event in (invitation, rejection, approval, disabled_invitation)
-            ]
             for envelope in envelopes:
                 message = envelope.model_dump(mode="json")
                 for _ in range(2):
@@ -117,9 +129,24 @@ async def test_events_are_delivered_once_and_respect_push_settings(
                 while True:
                     async with sessions() as session:
                         rows = (await session.scalars(select(Notification))).all()
-                    if len(rows) == len(envelopes) and all(row.status != "queued" for row in rows):
+                    if len(rows) == len(envelopes) and any(row.status == "sent" for row in rows):
                         break
                     await asyncio.sleep(0.05)
+
+        assert {row.id: row.status for row in rows} == {
+            envelope.event_id: ("sent" if index == 0 else "queued")
+            for index, envelope in enumerate(envelopes)
+        }
+        assert not pushes
+
+        monkeypatch.setattr(auth, "default", available_adc)
+        async with app.router.lifespan_context(app), asyncio.timeout(10):
+            while True:
+                async with sessions() as session:
+                    rows = (await session.scalars(select(Notification))).all()
+                if all(row.status != "queued" for row in rows):
+                    break
+                await asyncio.sleep(0.05)
 
         assert {row.id: row.status for row in rows} == dict(
             zip(
