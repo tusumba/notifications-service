@@ -13,6 +13,8 @@ class Settings(BaseSettings):
     database_url: SecretStr
     database_pool_size: int = 5
     database_echo: bool = False
+    rabbitmq_url: SecretStr | None = None
+    smtp_host: str | None = None
 
     @field_validator("database_url")
     @classmethod
