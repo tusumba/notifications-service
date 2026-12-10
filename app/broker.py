@@ -1,5 +1,8 @@
+import asyncio
 import logging
+from datetime import datetime
 from typing import Any
+from uuid import UUID
 
 from faststream import AckPolicy
 from faststream.rabbit import ExchangeType, RabbitBroker, RabbitExchange, RabbitQueue
@@ -9,23 +12,63 @@ from tusumba_contracts import (
     EXCHANGE,
     ApplicationApproved,
     ApplicationRejected,
+    EventPublished,
+    EventUpdated,
+    RegistrationChanged,
     TeamInvitationSent,
+    TicketPurchased,
     parse_envelope,
 )
 
 from app.email_templates import application_decision, team_invitation
-from app.models.delivery import Notification
+from app.events_client import EventsClient, EventsUnavailable
+from app.models import Notification, ProcessedEvent
+from app.publications import enqueue_publication
+from app.reminders import update_reminders
 
 logger = logging.getLogger(__name__)
 EVENT_EXCHANGE = RabbitExchange(EXCHANGE, type=ExchangeType.TOPIC, durable=True)
-SUPPORTED_EVENTS = (TeamInvitationSent, ApplicationApproved, ApplicationRejected)
+EVENT_NOTIFICATION_TYPES = (EventPublished, EventUpdated, RegistrationChanged, TicketPurchased)
+SUPPORTED_EVENTS = (
+    TeamInvitationSent,
+    ApplicationApproved,
+    ApplicationRejected,
+    *EVENT_NOTIFICATION_TYPES,
+)
+
+
+async def process_event_notification(
+    sessions: async_sessionmaker[AsyncSession],
+    events: EventsClient,
+    message_id: UUID,
+    occurred_at: datetime,
+    event: EventPublished | EventUpdated | RegistrationChanged | TicketPurchased,
+) -> None:
+    async with sessions.begin() as session:
+        processed = await session.scalar(
+            insert(ProcessedEvent)
+            .values(event_id=message_id)
+            .on_conflict_do_nothing(index_elements=[ProcessedEvent.event_id])
+            .returning(ProcessedEvent.event_id)
+        )
+        if processed is None:
+            return
+        if isinstance(event, EventPublished):
+            await enqueue_publication(session, event)
+        else:
+            await update_reminders(session, events, event, occurred_at)
 
 
 async def enqueue_notification(
-    sessions: async_sessionmaker[AsyncSession], message: dict[str, Any]
+    sessions: async_sessionmaker[AsyncSession], events: EventsClient, message: dict[str, Any]
 ) -> None:
     envelope = parse_envelope(message)
     event = envelope.payload
+    if isinstance(event, EVENT_NOTIFICATION_TYPES):
+        await process_event_notification(
+            sessions, events, envelope.event_id, envelope.occurred_at, event
+        )
+        return
     if isinstance(event, TeamInvitationSent):
         content = team_invitation(
             event.invitation_id, event_title=event.event_title, role=event.role
@@ -72,10 +115,15 @@ async def enqueue_notification(
         )
 
 
-def register_consumers(broker: RabbitBroker, sessions: async_sessionmaker[AsyncSession]) -> None:
+def register_consumers(
+    broker: RabbitBroker, sessions: async_sessionmaker[AsyncSession], events: EventsClient
+) -> None:
     async def receive(message: dict[str, Any]) -> None:
         try:
-            await enqueue_notification(sessions, message)
+            await enqueue_notification(sessions, events, message)
+        except EventsUnavailable:
+            await asyncio.sleep(1)
+            raise
         except ValueError:
             logger.warning("Invalid notification event")
 
