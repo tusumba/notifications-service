@@ -89,7 +89,11 @@ async def deliver_due_reminder(
     async with sessions.begin() as session:
         reminder = await session.scalar(
             select(Reminder)
-            .where(Reminder.remind_at <= now, Reminder.handled_at.is_(None))
+            .where(
+                Reminder.remind_at <= now,
+                Reminder.handled_at.is_(None),
+                or_(Reminder.retry_at.is_(None), Reminder.retry_at <= now),
+            )
             .order_by(Reminder.remind_at, Reminder.id)
             .limit(1)
             .with_for_update(skip_locked=True)
@@ -99,7 +103,7 @@ async def deliver_due_reminder(
         try:
             current = await events.get_event(reminder.event_id)
         except EventsUnavailable:
-            reminder.remind_at = now + timedelta(minutes=1)
+            reminder.retry_at = now + timedelta(minutes=1)
             return True
 
         due = reminder_time(current, now)
@@ -107,8 +111,6 @@ async def deliver_due_reminder(
             reminder.remind_at = due
             return True
 
-        reminder.remind_at = None
-        reminder.handled_at = now
         if current is not None and due is not None:
             result = await send_push(
                 sessions,
@@ -117,7 +119,22 @@ async def deliver_due_reminder(
                 title="Напоминание о мероприятии",
                 body=current.title,
                 data={"type": "EventReminder", "event_id": str(reminder.event_id)},
+                device_ids=reminder.retry_device_ids,
             )
-            if result.accepted:
+            if result.accepted and reminder.sent_at is None:
                 reminder.sent_at = now
+            if result.retryable_device_ids:
+                backoff = timedelta(minutes=min(2 ** min(reminder.retry_count, 5), 30))
+                cutoff = datetime.combine(current.date, time.min, NOVOSIBIRSK)
+                failed_at = max(now, datetime.now(UTC))
+                delay = min(max(backoff, result.retry_after), max(timedelta(), cutoff - failed_at))
+                reminder.retry_at = failed_at + delay
+                reminder.retry_count += 1
+                reminder.retry_device_ids = list(result.retryable_device_ids)
+                return True
+
+        reminder.remind_at = None
+        reminder.retry_at = None
+        reminder.retry_device_ids = None
+        reminder.handled_at = now
     return True

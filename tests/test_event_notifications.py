@@ -6,6 +6,7 @@ import firebase_admin
 import httpx
 import pytest
 from firebase_admin import App, messaging
+from firebase_admin.exceptions import UnavailableError
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from tusumba_contracts import EventPublished, EventUpdated, RegistrationChanged, TicketPurchased
@@ -234,3 +235,70 @@ async def test_due_reminder_is_discarded_after_event_day_starts(
         assert await deliver_due_reminder(sessions, events, firebase_app, now=now)
         assert not await deliver_due_reminder(sessions, events, firebase_app, now=now)
     assert not pushes
+
+
+@pytest.mark.parametrize("recovers_in_time", [True, False])
+@pytest.mark.filterwarnings("ignore:^Message.token is deprecated:DeprecationWarning:app.push")
+async def test_reminder_retries_only_the_temporarily_unavailable_device(
+    sessions: async_sessionmaker[AsyncSession],
+    firebase_app: App,
+    monkeypatch: pytest.MonkeyPatch,
+    recovers_in_time: bool,
+) -> None:
+    event_id, user_id = uuid4(), uuid4()
+    event_day = datetime.now(NOVOSIBIRSK).date() + timedelta(days=2)
+    scheduled = datetime.combine(event_day - timedelta(days=1), time(18), NOVOSIBIRSK)
+    async with sessions.begin() as session:
+        working = await add_device(session, user_id)
+        unavailable = await add_device(session, user_id)
+        session.add(
+            Reminder(user_id=user_id, event_id=event_id, registered=True, remind_at=scheduled)
+        )
+
+    attempted: list[str] = []
+
+    def fake_send(message: messaging.Message, *, app: App) -> str:
+        assert isinstance(message.token, str)
+        attempted.append(message.token)
+        if message.token == unavailable and attempted.count(unavailable) == 1:
+            response = httpx.Response(503, headers={"Retry-After": "120"})
+            raise UnavailableError("Temporary FCM outage", http_response=response)
+        return "message-id"
+
+    def get_event(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            json={
+                "id": str(event_id),
+                "title": "Лекция",
+                "date": event_day.isoformat(),
+                "status": "confirmed",
+            },
+        )
+
+    monkeypatch.setattr(messaging, "send", fake_send)
+    async with httpx.AsyncClient(
+        base_url="http://events", transport=httpx.MockTransport(get_event)
+    ) as http:
+        events = EventsClient("http://events", client=http)
+        assert await deliver_due_reminder(sessions, events, firebase_app, now=scheduled)
+        retry_at = scheduled + timedelta(minutes=2)
+        async with sessions() as session:
+            pending = (await session.scalars(select(Reminder))).one()
+        assert pending.handled_at is None and pending.retry_at == retry_at
+        assert not await deliver_due_reminder(
+            sessions, events, firebase_app, now=retry_at - timedelta(seconds=1)
+        )
+
+        next_poll = (
+            retry_at if recovers_in_time else datetime.combine(event_day, time.min, NOVOSIBIRSK)
+        )
+        assert await deliver_due_reminder(sessions, events, firebase_app, now=next_poll)
+        assert not await deliver_due_reminder(sessions, events, firebase_app, now=next_poll)
+
+    assert attempted.count(working) == 1
+    assert attempted.count(unavailable) == (2 if recovers_in_time else 1)
+    async with sessions() as session:
+        completed = (await session.scalars(select(Reminder))).one()
+    assert completed.handled_at == next_poll
+    assert completed.sent_at == scheduled

@@ -1,7 +1,8 @@
 from datetime import datetime
 from uuid import UUID, uuid4
 
-from sqlalchemy import DateTime, Index, UniqueConstraint, false
+from sqlalchemy import DateTime, Index, UniqueConstraint, Uuid, false
+from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.models.base import Base
@@ -23,6 +24,9 @@ class Reminder(Base):
     remind_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     handled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    retry_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    retry_count: Mapped[int] = mapped_column(server_default="0")
+    retry_device_ids: Mapped[list[UUID] | None] = mapped_column(ARRAY(Uuid()))
 
 
 class ProcessedEvent(Base):
