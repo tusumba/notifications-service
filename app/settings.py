@@ -16,6 +16,8 @@ class Settings(BaseSettings):
     rabbitmq_url: SecretStr | None = None
     smtp_host: str | None = None
     events_url: str = "http://events:8000"
+    identity_url: str = "http://identity:8000"
+    ticketing_url: str = "http://ticketing:8000"
 
     @field_validator("database_url")
     @classmethod

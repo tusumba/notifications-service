@@ -1,6 +1,10 @@
 from dataclasses import dataclass
+from io import BytesIO
 from typing import Literal
 from uuid import UUID
+
+import segno
+from tusumba_contracts import TicketPurchased
 
 TeamRole = Literal["owner", "admin", "editor", "scanner"]
 ApplicationType = Literal["event", "club_page"]
@@ -19,9 +23,39 @@ APPLICATION_TYPES: dict[ApplicationType, str] = {
 
 
 @dataclass(frozen=True)
+class PngAttachment:
+    filename: str
+    content: bytes
+
+
+@dataclass(frozen=True)
 class EmailContent:
     subject: str
     body: str
+    attachments: tuple[PngAttachment, ...] = ()
+
+
+def ticket_purchase(
+    purchase: TicketPurchased, *, event_title: str | None, ticket_codes: dict[UUID, str]
+) -> EmailContent:
+    rubles, kopecks = divmod(purchase.total.amount, 100)
+    attachments = []
+    for ticket_id in purchase.ticket_ids:
+        png = BytesIO()
+        segno.make_qr(ticket_codes[ticket_id]).save(png, kind="png", scale=8)
+        attachments.append(PngAttachment(f"ticket-{ticket_id}.png", png.getvalue()))
+    return EmailContent(
+        subject="Tusumba — покупка билетов подтверждена",
+        body=(
+            "Оплата прошла.\n"
+            f"Мероприятие: {event_title or purchase.event_id}\n"
+            f"Номер покупки: {purchase.purchase_id}\n"
+            f"Билетов: {purchase.quantity}\n"
+            f"Оплачено: {rubles},{kopecks:02} ₽\n\n"
+            "Покажите QR-код из вложения на входе. У каждого билета свой код."
+        ),
+        attachments=tuple(attachments),
+    )
 
 
 def team_invitation(
