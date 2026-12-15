@@ -13,6 +13,7 @@ from app.api import health, v1
 from app.broker import register_consumers
 from app.db import create_engine, create_sessionmaker
 from app.delivery import deliver_notifications
+from app.events_client import EventsClient
 from app.logging import configure_logging
 from app.middleware import RequestIdMiddleware
 from app.settings import Settings
@@ -44,6 +45,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         async with AsyncExitStack() as cleanup:
             cleanup.push_async_callback(engine.dispose)
             if settings.rabbitmq_url:
+                events = EventsClient(settings.events_url)
+                cleanup.push_async_callback(events.aclose)
                 smtp = SmtpSettings() if settings.smtp_host else None
                 firebase_app = firebase_admin.initialize_app(name=settings.service_name)
                 cleanup.callback(firebase_admin.delete_app, firebase_app)
@@ -53,12 +56,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     logger.warning("Firebase credentials unavailable; push will remain queued")
                     firebase_app = None
                 broker = RabbitBroker(settings.rabbitmq_url.get_secret_value())
-                register_consumers(broker, sessions)
+                register_consumers(broker, sessions, events)
                 cleanup.push_async_callback(broker.stop)
                 await broker.start()
                 stopped = asyncio.Event()
                 task = asyncio.create_task(
-                    deliver_notifications(sessions, firebase_app, smtp, stopped)
+                    deliver_notifications(sessions, events, firebase_app, smtp, stopped)
                 )
                 cleanup.push_async_callback(stop_delivery, task, stopped)
             yield

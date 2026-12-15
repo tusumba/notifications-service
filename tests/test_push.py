@@ -60,12 +60,13 @@ async def test_send_continues_and_removes_only_invalid_tokens(
 ) -> None:
     user_id = uuid4()
     other_token = str(uuid4())
+    device_offline = str(uuid4())
     tokens = {
         "working-device",
         "unregistered-device",
         "invalid-device",
         "rejected-device",
-        "offline-device",
+        device_offline,
     }
     async with sessions.begin() as session:
         session.add_all(DeviceToken(user_id=user_id, platform="android", token=t) for t in tokens)
@@ -90,7 +91,7 @@ async def test_send_continues_and_removes_only_invalid_tokens(
                 )
             case "rejected-device":
                 raise InvalidArgumentError(token)
-            case "offline-device":
+            case _ if token == device_offline:
                 raise UnavailableError(token)
         return "message-id"
 
@@ -106,9 +107,12 @@ async def test_send_continues_and_removes_only_invalid_tokens(
         )
 
     assert attempted == tokens
-    assert result == PushResult(accepted=1, invalid=2, failed=2)
     assert "FCM" in caplog.text
     assert all(token not in caplog.text for token in tokens)
     async with sessions() as session:
         remaining = set((await session.scalars(select(DeviceToken.token))).all())
-    assert remaining == {"working-device", "rejected-device", "offline-device", other_token}
+        offline_id = (
+            await session.scalars(select(DeviceToken.id).where(DeviceToken.token == device_offline))
+        ).one()
+    assert result == PushResult(accepted=1, invalid=2, failed=2, retryable_device_ids=(offline_id,))
+    assert remaining == {"working-device", "rejected-device", device_offline, other_token}

@@ -1,5 +1,6 @@
 import asyncio
 import logging
+from datetime import UTC, datetime
 
 from firebase_admin import App
 from sqlalchemy import select
@@ -7,8 +8,10 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.email_templates import EmailContent
+from app.events_client import EventsClient
 from app.models.delivery import Notification
 from app.push import send_push
+from app.reminders import deliver_due_reminder
 from app.smtp import EmailDeliveryError, SmtpSettings, send_email
 
 logger = logging.getLogger(__name__)
@@ -35,6 +38,9 @@ async def deliver_next(
         notification = await session.scalar(query)
         if notification is None:
             return False
+        if notification.expires_at is not None and notification.expires_at <= datetime.now(UTC):
+            notification.status = "skipped"
+            return True
 
         payload = notification.payload
         if notification.user_id is not None and firebase_app is not None:
@@ -66,13 +72,18 @@ async def deliver_next(
 
 async def deliver_notifications(
     sessions: async_sessionmaker[AsyncSession],
+    events: EventsClient,
     firebase_app: App | None,
     smtp: SmtpSettings | None,
     stopped: asyncio.Event,
 ) -> None:
     while not stopped.is_set():
         try:
-            if await deliver_next(sessions, firebase_app, smtp):
+            reminded = firebase_app is not None and await deliver_due_reminder(
+                sessions, events, firebase_app, now=datetime.now(UTC)
+            )
+            delivered = await deliver_next(sessions, firebase_app, smtp)
+            if reminded or delivered:
                 continue
         except SQLAlchemyError as error:
             logger.warning("Notification queue unavailable (%s)", type(error).__name__)

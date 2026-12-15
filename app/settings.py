@@ -15,6 +15,7 @@ class Settings(BaseSettings):
     database_echo: bool = False
     rabbitmq_url: SecretStr | None = None
     smtp_host: str | None = None
+    events_url: str = "http://events:8000"
 
     @field_validator("database_url")
     @classmethod
