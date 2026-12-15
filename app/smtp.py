@@ -95,4 +95,8 @@ async def send_email(settings: SmtpSettings, recipient: str, content: EmailConte
     message["Subject"] = content.subject
     message["Date"] = formatdate(usegmt=True)
     message.set_content(content.body)
+    for attachment in content.attachments:
+        message.add_attachment(
+            attachment.content, maintype="image", subtype="png", filename=attachment.filename
+        )
     await to_thread(_deliver, settings, message)

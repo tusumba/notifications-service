@@ -8,6 +8,7 @@ from alembic.config import Config
 from fastapi import FastAPI
 from sqlalchemy.ext.asyncio import AsyncSession
 from testcontainers.community.postgres import PostgresContainer
+from testcontainers.community.rabbitmq import RabbitMqContainer
 
 from app.db import create_engine, get_session
 from app.main import create_app
@@ -21,6 +22,13 @@ POSTGRES_IMAGE = "postgres:16-alpine"
 def database_url() -> Iterator[str]:
     with PostgresContainer(POSTGRES_IMAGE, driver="asyncpg") as postgres:
         yield postgres.get_connection_url()
+
+
+@pytest.fixture(scope="session")
+def rabbitmq_url() -> Iterator[str]:
+    with RabbitMqContainer("rabbitmq:3.13-alpine") as rabbit:
+        connection = rabbit.get_connection_params()
+        yield f"amqp://guest:guest@{connection.host}:{connection.port}/"
 
 
 @pytest.fixture(scope="session")

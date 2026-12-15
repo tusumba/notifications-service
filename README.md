@@ -108,6 +108,27 @@ uv run --locked python -m app.send_test_push <user_id>
 В Compose используется адрес `http://events:8000`. При отдельном запуске укажите `EVENTS_URL`
 и передайте `SERVICE_TOKEN` для внутренних запросов к Events.
 
+### Письмо о покупке с билетами
+
+`TicketPurchased` ставит в очередь одно письмо на покупку (`purchase_id`). Повтор сообщения
+или публикация той же покупки с новым ID события письмо не дублирует. В письме есть сумма,
+номер покупки и отдельный PNG с QR-кодом для каждого билета. При `email_enabled=false`
+письмо пропускается. Напоминание о мероприятии обрабатывается отдельно.
+
+Для отправки нужны `SMTP_*`, `SERVICE_TOKEN` и внутренние API Identity и Ticketing.
+Адреса `IDENTITY_URL` и `TICKETING_URL` по умолчанию указывают на `http://identity:8000`
+и `http://ticketing:8000`. Перед SMTP сервис запрашивает адрес покупателя через
+`GET /internal/users/{id}/email`, а коды оплаченных билетов через
+`GET /internal/purchases/{id}/ticket-codes?user_id=...`. Адрес и коды в очередь не записываются.
+При временной ошибке внутреннего API запрос повторяется через минуту. Если SMTP вернул
+ошибку при отправке, письмо отмечается как `failed`.
+
+Проверка с PostgreSQL, RabbitMQ и тестовым SMTP:
+
+```sh
+uv run --locked pytest -q tests/test_purchase_email.py
+```
+
 ## Документация
 
 - [OpenAPI v1](docs/openapi.yaml) - API раздела «Уведомления» архитектуры.
