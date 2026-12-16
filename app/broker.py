@@ -12,15 +12,17 @@ from tusumba_contracts import (
     EXCHANGE,
     ApplicationApproved,
     ApplicationRejected,
+    EventInvitationSent,
     EventPublished,
     EventUpdated,
+    FriendRequested,
     RegistrationChanged,
     TeamInvitationSent,
     TicketPurchased,
     parse_envelope,
 )
 
-from app.email_templates import application_decision, team_invitation
+from app.email_templates import EmailContent, application_decision, team_invitation
 from app.events_client import EventsClient, EventsUnavailable
 from app.models import Notification, ProcessedEvent
 from app.publications import enqueue_publication
@@ -33,6 +35,8 @@ SUPPORTED_EVENTS = (
     TeamInvitationSent,
     ApplicationApproved,
     ApplicationRejected,
+    FriendRequested,
+    EventInvitationSent,
     *EVENT_NOTIFICATION_TYPES,
 )
 
@@ -76,6 +80,16 @@ async def enqueue_notification(
         user_id = event.invitee_user_id
         data = {"invitation_id": str(event.invitation_id), "event_id": str(event.event_id)}
         recipient = event.invitee_email
+    elif isinstance(event, FriendRequested):
+        user_id = event.to_user_id
+        content = EmailContent("Запрос в друзья", "Откройте Tusumba, чтобы ответить на запрос.")
+        data = {"friend_request_id": str(event.friend_request_id)}
+        recipient = None
+    elif isinstance(event, EventInvitationSent):
+        user_id = event.to_user_id
+        content = EmailContent("Приглашение на мероприятие", "Друг пригласил вас на мероприятие.")
+        data = {"invitation_id": str(event.invitation_id), "event_id": str(event.event_id)}
+        recipient = None
     elif isinstance(event, (ApplicationApproved, ApplicationRejected)):
         user_id = event.author_user_id
         data = {"application_id": str(event.application_id)}
