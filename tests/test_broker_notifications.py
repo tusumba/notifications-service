@@ -1,5 +1,4 @@
 import asyncio
-from collections.abc import Iterator
 from datetime import UTC, date, datetime
 from uuid import uuid4
 
@@ -10,7 +9,6 @@ from google import auth
 from google.auth.credentials import AnonymousCredentials
 from google.auth.exceptions import DefaultCredentialsError
 from sqlalchemy import select
-from testcontainers.community.rabbitmq import RabbitMqContainer
 from tusumba_contracts import ApplicationApproved, ApplicationRejected, TeamInvitationSent
 from tusumba_contracts.events.moderation import EventApplicationData
 
@@ -22,13 +20,6 @@ from app.main import create_app
 from app.models import DeviceToken, Notification, NotificationSettings
 from app.settings import Settings
 from app.smtp import SmtpSettings
-
-
-@pytest.fixture(scope="session")
-def rabbitmq_url() -> Iterator[str]:
-    with RabbitMqContainer("rabbitmq:3.13-alpine") as rabbit:
-        connection = rabbit.get_connection_params()
-        yield f"amqp://guest:guest@{connection.host}:{connection.port}/"
 
 
 def missing_adc(*args: object, **kwargs: object) -> tuple[AnonymousCredentials, str]:

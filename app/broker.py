@@ -61,6 +61,17 @@ async def process_event_notification(
             await enqueue_publication(session, event)
         else:
             await update_reminders(session, events, event, occurred_at)
+        if isinstance(event, TicketPurchased):
+            await session.execute(
+                insert(Notification)
+                .values(
+                    id=event.purchase_id,
+                    user_id=event.user_id,
+                    type=event.event_type,
+                    payload=event.model_dump(mode="json"),
+                )
+                .on_conflict_do_nothing(index_elements=[Notification.id])
+            )
 
 
 async def enqueue_notification(

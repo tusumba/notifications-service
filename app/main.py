@@ -16,6 +16,7 @@ from app.delivery import deliver_notifications
 from app.events_client import EventsClient
 from app.logging import configure_logging
 from app.middleware import RequestIdMiddleware
+from app.purchase_email import PurchaseEmails
 from app.settings import Settings
 from app.smtp import SmtpSettings
 
@@ -60,8 +61,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 cleanup.push_async_callback(broker.stop)
                 await broker.start()
                 stopped = asyncio.Event()
+                purchase_emails = PurchaseEmails(
+                    events, settings.identity_url, settings.ticketing_url
+                )
                 task = asyncio.create_task(
-                    deliver_notifications(sessions, events, firebase_app, smtp, stopped)
+                    deliver_notifications(
+                        sessions, events, firebase_app, smtp, purchase_emails, stopped
+                    )
                 )
                 cleanup.push_async_callback(stop_delivery, task, stopped)
             yield
