@@ -9,7 +9,14 @@ from firebase_admin import App, messaging
 from firebase_admin.exceptions import UnavailableError
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
-from tusumba_contracts import EventPublished, EventUpdated, RegistrationChanged, TicketPurchased
+from tusumba_contracts import (
+    EventInvitationSent,
+    EventPublished,
+    EventUpdated,
+    FriendRequested,
+    RegistrationChanged,
+    TicketPurchased,
+)
 from tusumba_contracts.types import Money
 
 from app.broker import enqueue_notification
@@ -51,6 +58,68 @@ async def add_device(session: AsyncSession, user_id: UUID) -> str:
     value = str(uuid4())
     session.add(DeviceToken(user_id=user_id, platform="android", token=value))
     return value
+
+
+@pytest.mark.parametrize("push_enabled", [True, False])
+@pytest.mark.filterwarnings("ignore:^Message.token is deprecated:DeprecationWarning:app.push")
+async def test_social_notifications_are_sent_once_to_the_recipient(
+    sessions: async_sessionmaker[AsyncSession],
+    firebase_app: App,
+    pushes: list[messaging.Message],
+    push_enabled: bool,
+) -> None:
+    sender_id, recipient_id = uuid4(), uuid4()
+    async with sessions.begin() as session:
+        await add_device(session, sender_id)
+        recipient_device = await add_device(session, recipient_id)
+        session.add(
+            NotificationSettings(
+                user_id=recipient_id, push_enabled=push_enabled, email_enabled=True
+            )
+        )
+
+    request = FriendRequested(
+        friend_request_id=uuid4(), from_user_id=sender_id, to_user_id=recipient_id
+    )
+    invitation = EventInvitationSent(
+        invitation_id=uuid4(),
+        event_id=uuid4(),
+        from_user_id=sender_id,
+        to_user_id=recipient_id,
+    )
+    async with httpx.AsyncClient() as http:
+        events = EventsClient("http://events", client=http)
+        for event in (request, invitation):
+            message = event.envelope().model_dump(mode="json")
+            await enqueue_notification(sessions, events, message)
+            await enqueue_notification(sessions, events, message)
+
+    while await deliver_next(sessions, firebase_app, None):
+        pass
+
+    async with sessions() as session:
+        notifications = (await session.scalars(select(Notification))).all()
+    assert len(notifications) == 2
+    assert all(notification.user_id == recipient_id for notification in notifications)
+    assert {notification.status for notification in notifications} == {
+        "sent" if push_enabled else "skipped"
+    }
+    if push_enabled:
+        assert len(pushes) == 2
+        assert {push.token for push in pushes} == {recipient_device}
+        assert {push.data["type"]: push.data for push in pushes} == {
+            "FriendRequested": {
+                "type": "FriendRequested",
+                "friend_request_id": str(request.friend_request_id),
+            },
+            "EventInvitationSent": {
+                "type": "EventInvitationSent",
+                "event_id": str(invitation.event_id),
+                "invitation_id": str(invitation.invitation_id),
+            },
+        }
+    else:
+        assert not pushes
 
 
 @pytest.mark.filterwarnings("ignore:^Message.token is deprecated:DeprecationWarning:app.push")

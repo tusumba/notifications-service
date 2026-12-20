@@ -95,6 +95,10 @@ uv run --locked python -m app.send_test_push <user_id>
 `sent`, при ошибке доставки — `failed`, а при отключённом push или отсутствии действующих
 устройств — `skipped`.
 
+По `FriendRequested` и `EventInvitationSent` push отправляется только адресату, с учётом
+его настройки `push_enabled`. Приглашение на мероприятие содержит `event_id` для перехода
+на его страницу в Android.
+
 По `EventPublished` push о новом мероприятии ставится в очередь пользователям с Android-токеном
 и включённым push. Перед отправкой сервис снова проверяет настройку.
 
